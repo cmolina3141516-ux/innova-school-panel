@@ -32,6 +32,16 @@ const store = createDataStore({ supabaseRequest, supabaseConfigured: Boolean(SUP
 console.log(`[datos] ${store ? store.description || store.name : "sin base de datos"}.`);
 const tiendanube = createTiendanube({ store, isDatabaseConfigured });
 
+// Solo en el servicio de Render del panel (o con MUDADO_A).
+function getMovedToUrl(req) {
+  const explicit = String(process.env.MUDADO_A || "").trim().replace(/\/+$/, "");
+  if (explicit) {
+    return explicit;
+  }
+  const host = String(process.env.RENDER_EXTERNAL_HOSTNAME || req.headers.host || "").toLowerCase().split(":")[0];
+  return process.env.RENDER && host === "innova-school-panel.onrender.com" ? "https://panel-profesores-605963376380.us-central1.run.app" : "";
+}
+
 const server = http.createServer(async (req, res) => {
   if (!req.url) {
     sendJson(res, 400, { error: "Solicitud inválida." });
@@ -39,6 +49,18 @@ const server = http.createServer(async (req, res) => {
   }
 
   const url = new URL(req.url, `http://${req.headers.host}`);
+
+  // Mudanza a Google: el panel de Render redirige todo al panel nuevo (Cloud Run).
+  const movedTo = getMovedToUrl(req);
+  if (movedTo) {
+    if (req.method === "GET" || req.method === "HEAD") {
+      res.writeHead(308, { Location: `${movedTo}${url.pathname}${url.search}`, "Cache-Control": "no-store" });
+      res.end();
+    } else {
+      sendJson(res, 410, { error: `El panel cambió de dirección: ${movedTo}` });
+    }
+    return;
+  }
 
   if (req.method === "GET" && url.pathname === "/api/admin/config") {
     sendJson(res, 200, {

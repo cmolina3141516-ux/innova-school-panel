@@ -467,6 +467,14 @@ function createTiendanube({ store, isDatabaseConfigured }) {
     const headers = { Authentication: `bearer ${token.access_token}`, "User-Agent": USER_AGENT, "Content-Type": "application/json" };
     const hookUrl = `${appUrl}/api/webhooks/tiendanube`;
     const hooks = await (await fetch(`${TN_API}/${storeId}/webhooks`, { headers })).json().catch(() => []);
+    // Avisos de pedido pagado que apuntan a otra dirección (por ejemplo, el panel viejo de Render): se borran,
+    // para que un pedido no lo procesen dos paneles ni llegue el correo dos veces.
+    for (const hook of Array.isArray(hooks) ? hooks : []) {
+      if (hook.event === "order/paid" && hook.url !== hookUrl && hook.id) {
+        await fetch(`${TN_API}/${storeId}/webhooks/${encodeURIComponent(hook.id)}`, { method: "DELETE", headers });
+        console.log(`[tiendanube] Aviso viejo de pedido pagado borrado (${hook.url}).`);
+      }
+    }
     if (!Array.isArray(hooks) || !hooks.some((hook) => hook.event === "order/paid" && hook.url === hookUrl)) {
       const created = await fetch(`${TN_API}/${storeId}/webhooks`, {
         method: "POST",

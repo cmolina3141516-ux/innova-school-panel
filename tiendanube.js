@@ -2,7 +2,7 @@
 //
 // 1. Carlos instala la app propia del panel en la tienda (partners.tiendanube.com). Tiendanube redirige a
 //    /api/tiendanube/instalar con un código; el servidor lo cambia por el token de la tienda, lo guarda en
-//    Supabase (panel_integrations, solo el servidor lo lee) y registra el aviso «pedido pagado».
+//    la base de datos (panel_integrations, solo el servidor lo lee) y registra el aviso «pedido pagado».
 // 2. Por cada pedido pagado, Tiendanube llama a /api/webhooks/tiendanube (firmado con HMAC-SHA256 del cuerpo).
 //    El servidor confirma el pedido con la API de Tiendanube, crea un código por profesor y por unidad
 //    (variante «Profesor» del producto) y envía un correo con Resend con un enlace directo a cada profesor.
@@ -40,7 +40,7 @@ const TUTORS = {
   ESTEBAN: { match: "esteban", name: "Profesor Esteban", subject: "Matemáticas", url: "https://tutor-matematicas.onrender.com" }
 };
 
-function createTiendanube({ supabaseRequest, isSupabaseConfigured }) {
+function createTiendanube({ store, isDatabaseConfigured }) {
   // ---------------------------------------------------------------------------------------------
   // Firma de Tiendanube: HMAC-SHA256 (hex) del cuerpo crudo con el secreto de la app.
   function isValidSignature(rawBody, signature) {
@@ -54,8 +54,7 @@ function createTiendanube({ supabaseRequest, isSupabaseConfigured }) {
   }
 
   async function getIntegration() {
-    const rows = await supabaseRequest("panel_integrations?key=eq.tiendanube&select=value");
-    return Array.isArray(rows) && rows[0] ? rows[0].value : null;
+    return store.integrations.get("tiendanube");
   }
 
   async function fetchOrder(storeId, orderId) {
@@ -117,8 +116,8 @@ function createTiendanube({ supabaseRequest, isSupabaseConfigured }) {
   // ---------------------------------------------------------------------------------------------
   // Webhook «pedido pagado». Devuelve { status, body }.
   async function handleOrderWebhook(rawBody, signature) {
-    if (!isSupabaseConfigured()) {
-      return { status: 500, body: { error: "Supabase no configurado" } };
+    if (!isDatabaseConfigured()) {
+      return { status: 500, body: { error: "Base de datos no configurada" } };
     }
     if (!isValidSignature(rawBody, signature)) {
       return { status: 401, body: { error: "Firma inválida" } };
@@ -204,56 +203,22 @@ function createTiendanube({ supabaseRequest, isSupabaseConfigured }) {
   }
 
   async function getOrderRecord(orderId) {
-    const rows = await supabaseRequest(`tiendanube_orders?order_id=eq.${encodeURIComponent(orderId)}&select=*`);
-    return Array.isArray(rows) && rows[0] ? rows[0] : null;
+    return store.orders.get(orderId);
   }
 
   // Inserta el pedido; si ya existe (otro aviso ganó), devuelve null.
   async function claimOrder(row) {
-    try {
-      const rows = await supabaseRequest("tiendanube_orders", { method: "POST", body: row });
-      return Array.isArray(rows) ? rows[0] : null;
-    } catch (error) {
-      if (/\b409\b|duplicate key|23505/.test(String(error?.message))) {
-        return null;
-      }
-      throw error;
-    }
+    return store.orders.create(row);
   }
 
   // Pasa el pedido a «enviando» solo si nadie más lo está enviando. Si un envío anterior quedó a medias
   // (el servidor se reinició), se retoma después de 5 minutos.
   async function claimEmail(record) {
-    const now = new Date().toISOString();
-    const id = encodeURIComponent(record.order_id);
-    const claimed = await supabaseRequest(`tiendanube_orders?order_id=eq.${id}&status=in.(pendiente,revisar)`, {
-      method: "PATCH",
-      body: { status: "enviando", updated_at: now }
-    });
-    if (Array.isArray(claimed) && claimed.length) {
-      return true;
-    }
-    const current = await getOrderRecord(record.order_id);
-    if (!current || current.emailed_at || current.status !== "enviando") {
-      return false;
-    }
-    const stale = Date.now() - new Date(current.updated_at || 0).getTime() > 5 * 60 * 1000;
-    if (!stale) {
-      return false;
-    }
-    const retaken = await supabaseRequest(
-      `tiendanube_orders?order_id=eq.${id}&status=eq.enviando&updated_at=eq.${encodeURIComponent(current.updated_at)}`,
-      { method: "PATCH", body: { status: "enviando", updated_at: now } }
-    );
-    return Array.isArray(retaken) && retaken.length > 0;
+    return store.orders.claimEmail(record);
   }
 
   async function patchOrder(orderId, values) {
-    await supabaseRequest(`tiendanube_orders?order_id=eq.${encodeURIComponent(orderId)}`, {
-      method: "PATCH",
-      body: { ...values, updated_at: new Date().toISOString() },
-      prefer: "return=minimal"
-    });
+    await store.orders.patch(orderId, values);
   }
 
   // Crea en access_codes los códigos del pedido (los que ya existan se dejan como están).
@@ -263,10 +228,8 @@ function createTiendanube({ supabaseRequest, isSupabaseConfigured }) {
       return;
     }
     const label = record.order_number ? `Tiendanube pedido #${record.order_number}` : `Tiendanube pedido ${record.order_id}`;
-    await supabaseRequest("access_codes?on_conflict=code", {
-      method: "POST",
-      prefer: "return=minimal,resolution=ignore-duplicates",
-      body: codes.map(({ code, tutor }) => ({
+    await store.codes.ensure(
+      codes.map(({ code, tutor }) => ({
         code,
         tutor_prefix: tutor,
         student_name: null,
@@ -276,7 +239,7 @@ function createTiendanube({ supabaseRequest, isSupabaseConfigured }) {
         is_active: true,
         notes: label
       }))
-    });
+    );
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -419,16 +382,14 @@ function createTiendanube({ supabaseRequest, isSupabaseConfigured }) {
     if (!underLimit(recoveryByEmail, email, 3, 60 * 60 * 1000, now)) {
       return { status: 200, body: { message: RECOVERY_OK } };
     }
-    if (!isSupabaseConfigured() || !isMailConfigured()) {
-      console.error("[recuperar] Falta configurar Supabase o el correo.");
+    if (!isDatabaseConfigured() || !isMailConfigured()) {
+      console.error("[recuperar] Falta configurar la base de datos o el correo.");
       return { status: 503, body: { error: "La recuperación no está disponible en este momento. Escríbenos por WhatsApp." } };
     }
 
     // ilike para encontrar correos guardados con mayúsculas; luego se exige coincidencia EXACTA
     // (en ilike «_» es comodín y podría traer códigos de otro correo).
-    const rows = await supabaseRequest(
-      `access_codes?email=ilike.${encodeURIComponent(email)}&is_active=eq.true&select=code,tutor_prefix,email,expires_at&order=expires_at.asc&limit=50`
-    );
+    const rows = await store.codes.findActiveByEmail(email);
     const valid = (Array.isArray(rows) ? rows : []).filter(
       (row) =>
         String(row.email || "").trim().toLowerCase() === email &&
@@ -473,7 +434,7 @@ function createTiendanube({ supabaseRequest, isSupabaseConfigured }) {
     const appId = process.env.TIENDANUBE_APP_ID;
     const secret = process.env.TIENDANUBE_APP_SECRET;
     const appUrl = String(process.env.APP_URL || "").replace(/\/+$/, "");
-    if (!isSupabaseConfigured() || !appId || !secret || !appUrl) {
+    if (!isDatabaseConfigured() || !appId || !secret || !appUrl) {
       return { status: 500, text: "Falta configurar Tiendanube en el servidor (TIENDANUBE_APP_ID, TIENDANUBE_APP_SECRET y APP_URL)." };
     }
     if (!code) {
@@ -512,14 +473,11 @@ function createTiendanube({ supabaseRequest, isSupabaseConfigured }) {
       }
     }
 
-    await supabaseRequest("panel_integrations?on_conflict=key", {
-      method: "POST",
-      prefer: "return=minimal,resolution=merge-duplicates",
-      body: {
-        key: "tiendanube",
-        value: { storeId, accessToken: token.access_token, scope: token.scope || null, connectedAt: new Date().toISOString() },
-        updated_at: new Date().toISOString()
-      }
+    await store.integrations.set("tiendanube", {
+      storeId,
+      accessToken: token.access_token,
+      scope: token.scope || null,
+      connectedAt: new Date().toISOString()
     });
     console.log(`[tiendanube] Tienda ${storeId} conectada.`);
     return { status: 200, text: "Tienda conectada con el panel de los profesores. Ya puedes cerrar esta ventana." };
@@ -542,18 +500,13 @@ function createTiendanube({ supabaseRequest, isSupabaseConfigured }) {
     if (kind === "store-redact") {
       const integration = await getIntegration();
       if (integration && String(integration.storeId) === storeId) {
-        await supabaseRequest("panel_integrations?key=eq.tiendanube", { method: "DELETE", prefer: "return=minimal" });
+        await store.integrations.delete("tiendanube");
       }
     } else if (kind === "customers-redact") {
       const email = String(payload.customer?.email || "").trim().toLowerCase();
       if (email) {
-        const filter = `email=eq.${encodeURIComponent(email)}`;
-        await supabaseRequest(`access_codes?${filter}`, { method: "PATCH", prefer: "return=minimal", body: { email: null, student_name: null } });
-        await supabaseRequest(`tiendanube_orders?buyer_email=eq.${encodeURIComponent(email)}`, {
-          method: "PATCH",
-          prefer: "return=minimal",
-          body: { buyer_email: null, buyer_name: null, updated_at: new Date().toISOString() }
-        });
+        await store.codes.redactEmail(email);
+        await store.orders.redactBuyer(email);
       }
     } else if (kind === "customers-data-request") {
       // Solo se guarda el correo y el nombre del comprador junto a sus códigos; la solicitud se atiende a mano.

@@ -3,6 +3,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const { createTiendanube, buildAccessCode: buildSecureAccessCode } = require("./tiendanube");
+const { createDataStore } = require("./datos");
 
 const rootDir = __dirname;
 const port = Number(process.env.PORT || 8890);
@@ -22,7 +23,10 @@ const MIME_TYPES = {
   ".ico": "image/x-icon"
 };
 
-const tiendanube = createTiendanube({ supabaseRequest, isSupabaseConfigured });
+// Base de datos: Firestore (con FIRESTORE_PROJECT_ID) o Supabase (anterior).
+const store = createDataStore({ supabaseRequest, supabaseConfigured: Boolean(SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY) });
+console.log(`[datos] ${store ? store.description || store.name : "sin base de datos"}.`);
+const tiendanube = createTiendanube({ store, isDatabaseConfigured });
 
 const server = http.createServer(async (req, res) => {
   if (!req.url) {
@@ -34,7 +38,7 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === "GET" && url.pathname === "/api/admin/config") {
     sendJson(res, 200, {
-      supabaseEnabled: isSupabaseConfigured()
+      supabaseEnabled: isDatabaseConfigured()
     });
     return;
   }
@@ -163,16 +167,14 @@ server.listen(port, () => {
 });
 
 async function createAccess(payload) {
-  ensureSupabaseConfigured();
+  ensureDatabaseConfigured();
   const tutor = parseTutor(payload.tutor);
   const access = buildAccessRecord({
     ...payload,
     tutor
   });
 
-  await supabaseRequest("access_codes", {
-    method: "POST",
-    body: {
+  await store.codes.create({
       code: access.code,
       tutor_prefix: access.tutorKey,
       student_name: access.studentName,
@@ -183,35 +185,25 @@ async function createAccess(payload) {
       max_sessions_per_day: access.maxSessionsPerDay,
       max_messages_per_day: access.maxMessagesPerDay,
       notes: access.order ? `Orden/comprobante: ${access.order}` : null
-    }
   });
 
   return access;
 }
 
 async function listAccesses() {
-  ensureSupabaseConfigured();
-  const rows = await supabaseRequest(
-    "access_codes?select=*&order=created_at.desc&limit=200"
-  );
-  return (rows || []).map(mapSupabaseAccess);
+  ensureDatabaseConfigured();
+  const rows = await store.codes.list(200);
+  return rows.map(mapSupabaseAccess);
 }
 
 async function updateAccessStatus(code, active) {
-  ensureSupabaseConfigured();
+  ensureDatabaseConfigured();
   const normalizedCode = normalizeAccessCode(code);
   if (!normalizedCode) {
     throw new Error("Código inválido.");
   }
 
-  const rows = await supabaseRequest(`access_codes?code=eq.${encodeURIComponent(normalizedCode)}&select=*`, {
-    method: "PATCH",
-    body: {
-      is_active: Boolean(active)
-    }
-  });
-
-  const record = Array.isArray(rows) ? rows[0] : null;
+  const record = await store.codes.setActive(normalizedCode, active);
   if (!record) {
     throw new Error("No se encontró el código para actualizar.");
   }
@@ -472,14 +464,14 @@ function safeEqual(a, b) {
   return crypto.timingSafeEqual(hashA, hashB);
 }
 
-function ensureSupabaseConfigured() {
-  if (!isSupabaseConfigured()) {
-    throw new Error("Faltan SUPABASE_URL o SUPABASE_SERVICE_ROLE_KEY en Render.");
+function ensureDatabaseConfigured() {
+  if (!isDatabaseConfigured()) {
+    throw new Error("Falta configurar la base de datos (FIRESTORE_PROJECT_ID o Supabase).");
   }
 }
 
-function isSupabaseConfigured() {
-  return Boolean(SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY);
+function isDatabaseConfigured() {
+  return Boolean(store);
 }
 
 function normalizeAccessCode(value) {

@@ -35,6 +35,14 @@ SUPABASE_SERVICE_ROLE_KEY=tu_service_role_key_de_supabase
 
 No publiques ni compartas `SUPABASE_SERVICE_ROLE_KEY`.
 
+### Migración a Google (rama `migracion-google`)
+
+Con `FIRESTORE_PROJECT_ID=nova-school-f4f9c` el panel guarda todo en Firestore (`datos.js`): los códigos en
+`tutor_access_codes` (la misma colección que leen los profesores), los pedidos en `panel_tiendanube_orders` y la
+conexión con la tienda en `panel_integrations`. En Cloud Run no necesita clave; en local, `FIRESTORE_CREDENTIALS_PATH`.
+Sin `FIRESTORE_PROJECT_ID` sigue usando Supabase. El día del cambio, `scripts/copiar-de-supabase.js` copia los
+códigos vigentes, los pedidos y la conexión (primero sin `--escribir` para ver qué copiaría).
+
 ## Enlace de Tiendanube
 
 Edita `app.js` y reemplaza:

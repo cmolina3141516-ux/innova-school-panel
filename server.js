@@ -2,12 +2,16 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
-const { createTiendanube, buildAccessCode: buildSecureAccessCode } = require("./tiendanube");
+const { createTiendanube, buildAccessCode: buildSecureAccessCode, TUTORS } = require("./tiendanube");
 const { createDataStore } = require("./datos");
 
 const rootDir = __dirname;
 const port = Number(process.env.PORT || 8890);
-const ADMIN_PASSCODE = process.env.ADMIN_PASSCODE || "INNOVA2026";
+// Sin ADMIN_PASSCODE (o con una muy corta) el administrador queda cerrado: nunca hay clave por defecto.
+const ADMIN_PASSCODE = String(process.env.ADMIN_PASSCODE || "").trim();
+if (ADMIN_PASSCODE.length < 12) {
+  console.error("[admin] Falta ADMIN_PASSCODE (mínimo 12 caracteres): el panel de administrador queda cerrado.");
+}
 const SUPABASE_URL = String(process.env.SUPABASE_URL || "").replace(/\/+$/, "");
 const SUPABASE_SERVICE_ROLE_KEY = String(process.env.SUPABASE_SERVICE_ROLE_KEY || "");
 
@@ -168,7 +172,8 @@ server.listen(port, () => {
 
 async function createAccess(payload) {
   ensureDatabaseConfigured();
-  const tutor = parseTutor(payload.tutor);
+  const parsed = parseTutor(payload.tutor);
+  const tutor = { ...parsed, ...getTutorInfo(parsed.key) };
   const access = buildAccessRecord({
     ...payload,
     tutor
@@ -274,17 +279,8 @@ function parseTutor(tutorValue) {
 }
 
 function getTutorInfo(key) {
-  const tutors = {
-    JULIAN: ["Profesor Julián", "https://tutor-fisica.onrender.com"],
-    ESTEBAN: ["Profesor Esteban", "https://tutor-matematicas.onrender.com"],
-    ANDRES: ["Profesor Andrés", "https://tutor-naturales.onrender.com"],
-    LAURA: ["Profesora Laura", "https://tutor-sociales.onrender.com"],
-    FELIPE: ["Profesor Felipe", "https://tutor-felipe.onrender.com"],
-    MATEO: ["Profesor Mateo", "https://tutor-mateo.onrender.com"],
-    EMILY: ["Miss Emily", "https://tutor-emily.onrender.com"]
-  };
-  const [name, url] = tutors[key] || [key, "PENDIENTE_URL_TUTOR"];
-  return { name, url };
+  const tutor = TUTORS[key];
+  return tutor ? { name: tutor.name, url: tutor.url } : { name: key, url: "PENDIENTE_URL_TUTOR" };
 }
 
 // Azar criptográfico (antes Math.random, que es predecible).
@@ -384,7 +380,7 @@ function isAdminAuthorized(req) {
   }
 
   const provided = String(req.headers["x-admin-passcode"] || "");
-  const authorized = safeEqual(provided, ADMIN_PASSCODE);
+  const authorized = ADMIN_PASSCODE.length >= 12 && safeEqual(provided, ADMIN_PASSCODE);
   if (authorized) {
     failedLoginsByIp.delete(ip);
   } else {

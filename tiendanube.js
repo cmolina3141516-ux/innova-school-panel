@@ -30,14 +30,20 @@ const MAX_CODES_PER_ORDER = 30;
 const WHATSAPP_URL = "https://wa.me/573013364867";
 
 // Nombre en la variante → profesor. El valor de la variante empieza por el nombre («Julián - Física…»).
+// Dirección de cada profesor (Cloud Run, proyecto de Nova School). Se puede cambiar sin tocar el código con
+// TUTOR_URL_<CLAVE>, por ejemplo TUTOR_URL_JULIAN, si más adelante se usa un dominio propio.
+function tutorUrl(key, fallback) {
+  return String(process.env[`TUTOR_URL_${key}`] || fallback).trim().replace(/\/+$/, "");
+}
+
 const TUTORS = {
-  JULIAN: { match: "julian", name: "Profesor Julián", subject: "Física y Matemáticas", url: "https://tutor-fisica.onrender.com" },
-  ANDRES: { match: "andres", name: "Profesor Andrés", subject: "Ciencias Naturales y Química", url: "https://tutor-naturales.onrender.com" },
-  FELIPE: { match: "felipe", name: "Profesor Felipe", subject: "Tecnología, Programación y Robótica", url: "https://tutor-felipe.onrender.com" },
-  MATEO: { match: "mateo", name: "Profesor Mateo", subject: "Lectura Crítica y Filosofía", url: "https://tutor-mateo.onrender.com" },
-  EMILY: { match: "emily", name: "Miss Emily", subject: "Inglés y Francés", url: "https://tutor-emily.onrender.com" },
-  LAURA: { match: "laura", name: "Profesora Laura", subject: "Ciencias Sociales", url: "https://tutor-sociales.onrender.com" },
-  ESTEBAN: { match: "esteban", name: "Profesor Esteban", subject: "Matemáticas", url: "https://tutor-matematicas.onrender.com" }
+  JULIAN: { match: "julian", name: "Profesor Julián", subject: "Física y Matemáticas", url: tutorUrl("JULIAN", "https://tutor-julian-605963376380.us-central1.run.app") },
+  ANDRES: { match: "andres", name: "Profesor Andrés", subject: "Ciencias Naturales y Química", url: tutorUrl("ANDRES", "https://tutor-andres-605963376380.us-central1.run.app") },
+  FELIPE: { match: "felipe", name: "Profesor Felipe", subject: "Tecnología, Programación y Robótica", url: tutorUrl("FELIPE", "https://tutor-felipe-605963376380.us-central1.run.app") },
+  MATEO: { match: "mateo", name: "Profesor Mateo", subject: "Lectura Crítica y Filosofía", url: tutorUrl("MATEO", "https://tutor-mateo-605963376380.us-central1.run.app") },
+  EMILY: { match: "emily", name: "Miss Emily", subject: "Inglés y Francés", url: tutorUrl("EMILY", "https://tutor-emily-605963376380.us-central1.run.app") },
+  LAURA: { match: "laura", name: "Profesora Laura", subject: "Ciencias Sociales", url: tutorUrl("LAURA", "https://tutor-laura-605963376380.us-central1.run.app") },
+  ESTEBAN: { match: "esteban", name: "Profesor Esteban", subject: "Matemáticas", url: tutorUrl("ESTEBAN", "https://tutor-matematicas.onrender.com") }
 };
 
 function createTiendanube({ store, isDatabaseConfigured }) {
@@ -571,4 +577,4 @@ function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
 
-module.exports = { createTiendanube, buildAccessCode };
+module.exports = { createTiendanube, buildAccessCode, TUTORS };

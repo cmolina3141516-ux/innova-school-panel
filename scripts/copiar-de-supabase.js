@@ -7,7 +7,8 @@
 // Variables: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY (no se guardan en el repo), FIRESTORE_PROJECT_ID,
 // FIRESTORE_CREDENTIALS_PATH (en local), FIRESTORE_TUTOR_PREFIX (tutor_), FIRESTORE_PANEL_PREFIX (panel_).
 // Qué copia:
-//   - access_codes vigentes (sin vencer), activos o no, menos los de Nova School (*-NOVA-*: se rehacen solos).
+//   - access_codes vigentes (sin vencer), activos o no, menos los de Nova School (*-NOVA-*: se rehacen solos)
+//     y los de Esteban (decisión de Carlos, 2026-12-10: Esteban no pasa a Google y se apaga con Render).
 //   - tiendanube_orders, todos (evitan reenviar correos si Tiendanube repite un aviso viejo).
 //   - panel_integrations (la conexión con la tienda).
 //   - access_usage de hoy (para no regalar energía el día del cambio).
@@ -68,7 +69,9 @@ async function createIfMissing(collection, id, data) {
   };
 
   const codes = await supabase(`access_codes?select=*&or=(expires_at.is.null,expires_at.gt.${encodeURIComponent(now)})`);
-  for (const row of codes.filter((r) => !/-NOVA-/.test(r.code))) {
+  const skip = (r) => /-NOVA-/.test(r.code) || String(r.tutor_prefix || r.code.split("-")[0]).toUpperCase() === "ESTEBAN";
+  const esteban = codes.filter((r) => !/-NOVA-/.test(r.code) && String(r.tutor_prefix || r.code.split("-")[0]).toUpperCase() === "ESTEBAN");
+  for (const row of codes.filter((r) => !skip(r))) {
     const data = {
       tutor_prefix: row.tutor_prefix,
       student_name: row.student_name ?? null,
@@ -87,7 +90,7 @@ async function createIfMissing(collection, id, data) {
   }
 
   const usage = await supabase(`access_usage?select=*&usage_date=eq.${today}`);
-  for (const row of usage.filter((r) => !/-NOVA-/.test(r.code))) {
+  for (const row of usage.filter((r) => !skip(r))) {
     const data = { code: row.code, usage_date: today, sessions_count: Number(row.sessions_count || 0), messages_count: Number(row.messages_count || 0), updated_at: new Date() };
     count("energía de hoy", await createIfMissing(`${T}access_usage`, `${row.code}_${today}`, data));
   }
@@ -118,6 +121,10 @@ async function createIfMissing(collection, id, data) {
   console.log(WRITE ? "COPIA HECHA (no se sobrescribió nada):" : "SIMULACRO (no se escribió nada). Esto se copiaría:");
   for (const [name, c] of Object.entries(summary)) {
     console.log(`  ${name}: ${c.nuevo} ${WRITE ? "copiados" : "por copiar"}${c["ya estaba"] ? `, ${c["ya estaba"]} ya estaban` : ""}`);
+  }
+  if (esteban.length) {
+    console.log(`  OJO: ${esteban.length} código(s) vigente(s) de Esteban NO se copian (Esteban se apaga con Render):`);
+    for (const r of esteban) console.log(`    ${r.code} · ${r.is_active === false ? "desactivado" : "activo"} · vence ${String(r.expires_at || "sin fecha").slice(0, 10)}`);
   }
   console.log(`  (en Supabase: ${codes.length} códigos sin vencer, ${orders.length} pedidos, ${integrations.length} conexiones, ${usage.length} filas de energía de hoy)`);
 })().catch((error) => {

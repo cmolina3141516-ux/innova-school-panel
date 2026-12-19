@@ -1,134 +1,19 @@
 // Datos del panel: códigos de acceso, pedidos de Tiendanube y la conexión con la tienda.
-// Dos bases con la misma interfaz: Firestore (Google, proyecto de Nova School) y Supabase (anterior).
-// Las filas siempre salen con el formato de Supabase (snake_case, fechas en texto ISO).
+// Base: Firestore (Google, proyecto de Nova School). Supabase se retiró el 2026-12-19.
+// Las filas salen en snake_case con fechas en texto ISO (el formato que usa el panel).
 const { createFirestoreClient } = require("./firestore");
 
-function createDataStore({ supabaseRequest, supabaseConfigured }) {
-  const choice = String(process.env.DATA_STORE || "").trim().toLowerCase();
+function createDataStore() {
   const projectId = String(process.env.FIRESTORE_PROJECT_ID || "").trim();
-  if (choice === "firestore" || (!choice && projectId)) {
-    return createFirestoreStore({
-      projectId,
-      credentialsPath: String(process.env.FIRESTORE_CREDENTIALS_PATH || process.env.GOOGLE_APPLICATION_CREDENTIALS || "").trim(),
-      tutorPrefix: String(process.env.FIRESTORE_TUTOR_PREFIX || "tutor_").trim(),
-      panelPrefix: String(process.env.FIRESTORE_PANEL_PREFIX || "panel_").trim()
-    });
+  if (String(process.env.DATA_STORE || "").trim().toLowerCase() === "memory" || !projectId) {
+    return null;
   }
-  if (supabaseConfigured) {
-    return createSupabaseStore(supabaseRequest);
-  }
-  return null;
-}
-
-// ---------------------------------------------------------------------------------------------
-function createSupabaseStore(supabaseRequest) {
-  return {
-    name: "supabase",
-    codes: {
-      async create(row) {
-        await supabaseRequest("access_codes", { method: "POST", body: row });
-      },
-      async list(limit = 200) {
-        return (await supabaseRequest(`access_codes?select=*&order=created_at.desc&limit=${limit}`)) || [];
-      },
-      async setActive(code, active) {
-        const rows = await supabaseRequest(`access_codes?code=eq.${encodeURIComponent(code)}&select=*`, {
-          method: "PATCH",
-          body: { is_active: Boolean(active) }
-        });
-        return Array.isArray(rows) ? rows[0] || null : null;
-      },
-      async ensure(rows) {
-        await supabaseRequest("access_codes?on_conflict=code", {
-          method: "POST",
-          prefer: "return=minimal,resolution=ignore-duplicates",
-          body: rows
-        });
-      },
-      async findActiveByEmail(email) {
-        // ilike para correos guardados con mayúsculas; quien llama exige coincidencia exacta.
-        return (
-          (await supabaseRequest(
-            `access_codes?email=ilike.${encodeURIComponent(email)}&is_active=eq.true&select=code,tutor_prefix,email,expires_at&order=expires_at.asc&limit=50`
-          )) || []
-        );
-      },
-      async redactEmail(email) {
-        await supabaseRequest(`access_codes?email=eq.${encodeURIComponent(email)}`, {
-          method: "PATCH",
-          prefer: "return=minimal",
-          body: { email: null, student_name: null }
-        });
-      }
-    },
-    orders: {
-      async get(orderId) {
-        const rows = await supabaseRequest(`tiendanube_orders?order_id=eq.${encodeURIComponent(orderId)}&select=*`);
-        return Array.isArray(rows) && rows[0] ? rows[0] : null;
-      },
-      async create(row) {
-        try {
-          const rows = await supabaseRequest("tiendanube_orders", { method: "POST", body: row });
-          return Array.isArray(rows) ? rows[0] : null;
-        } catch (error) {
-          if (/\b409\b|duplicate key|23505/.test(String(error?.message))) {
-            return null;
-          }
-          throw error;
-        }
-      },
-      async claimEmail(record) {
-        const now = new Date().toISOString();
-        const id = encodeURIComponent(record.order_id);
-        const claimed = await supabaseRequest(`tiendanube_orders?order_id=eq.${id}&status=in.(pendiente,revisar)`, {
-          method: "PATCH",
-          body: { status: "enviando", updated_at: now }
-        });
-        if (Array.isArray(claimed) && claimed.length) {
-          return true;
-        }
-        const current = await this.get(record.order_id);
-        if (!current || current.emailed_at || current.status !== "enviando" || !isStale(current.updated_at)) {
-          return false;
-        }
-        const retaken = await supabaseRequest(
-          `tiendanube_orders?order_id=eq.${id}&status=eq.enviando&updated_at=eq.${encodeURIComponent(current.updated_at)}`,
-          { method: "PATCH", body: { status: "enviando", updated_at: now } }
-        );
-        return Array.isArray(retaken) && retaken.length > 0;
-      },
-      async patch(orderId, values) {
-        await supabaseRequest(`tiendanube_orders?order_id=eq.${encodeURIComponent(orderId)}`, {
-          method: "PATCH",
-          body: { ...values, updated_at: new Date().toISOString() },
-          prefer: "return=minimal"
-        });
-      },
-      async redactBuyer(email) {
-        await supabaseRequest(`tiendanube_orders?buyer_email=eq.${encodeURIComponent(email)}`, {
-          method: "PATCH",
-          prefer: "return=minimal",
-          body: { buyer_email: null, buyer_name: null, updated_at: new Date().toISOString() }
-        });
-      }
-    },
-    integrations: {
-      async get(key) {
-        const rows = await supabaseRequest(`panel_integrations?key=eq.${encodeURIComponent(key)}&select=value`);
-        return Array.isArray(rows) && rows[0] ? rows[0].value : null;
-      },
-      async set(key, value) {
-        await supabaseRequest("panel_integrations?on_conflict=key", {
-          method: "POST",
-          prefer: "return=minimal,resolution=merge-duplicates",
-          body: { key, value, updated_at: new Date().toISOString() }
-        });
-      },
-      async delete(key) {
-        await supabaseRequest(`panel_integrations?key=eq.${encodeURIComponent(key)}`, { method: "DELETE", prefer: "return=minimal" });
-      }
-    }
-  };
+  return createFirestoreStore({
+    projectId,
+    credentialsPath: String(process.env.FIRESTORE_CREDENTIALS_PATH || process.env.GOOGLE_APPLICATION_CREDENTIALS || "").trim(),
+    tutorPrefix: String(process.env.FIRESTORE_TUTOR_PREFIX || "tutor_").trim(),
+    panelPrefix: String(process.env.FIRESTORE_PANEL_PREFIX || "panel_").trim()
+  });
 }
 
 // ---------------------------------------------------------------------------------------------

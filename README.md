@@ -6,7 +6,7 @@ Landing page y panel administrativo para ofrecer los profesores IA de Innova Sch
 
 Para ver solo la landing, puedes abrir `index.html` directamente en Chrome.
 
-Para usar el panel admin con Supabase, inicia el servidor:
+Para usar el panel admin en local (con Firestore de Nova School), inicia el servidor:
 
 ```powershell
 npm start
@@ -18,30 +18,13 @@ Luego abre:
 http://localhost:3000/admin.html
 ```
 
-## Despliegue en Render
+## Despliegue (Google Cloud Run)
 
-Este proyecto debe desplegarse como **Web Service**, no como sitio estático, porque `server.js` protege la conexión con Supabase.
-
-- Build command: `npm install`
-- Start command: `npm start`
-
-Variables de entorno necesarias:
-
-```text
-ADMIN_PASSCODE=coloca_una_clave_privada_para_el_admin
-SUPABASE_URL=https://qfrribywlrgxznlklovz.supabase.co
-SUPABASE_SERVICE_ROLE_KEY=tu_service_role_key_de_supabase
-```
-
-No publiques ni compartas `SUPABASE_SERVICE_ROLE_KEY`.
-
-### Migración a Google (rama `migracion-google`)
-
-Con `FIRESTORE_PROJECT_ID=nova-school-f4f9c` el panel guarda todo en Firestore (`datos.js`): los códigos en
-`tutor_access_codes` (la misma colección que leen los profesores), los pedidos en `panel_tiendanube_orders` y la
-conexión con la tienda en `panel_integrations`. En Cloud Run no necesita clave; en local, `FIRESTORE_CREDENTIALS_PATH`.
-Sin `FIRESTORE_PROJECT_ID` sigue usando Supabase. El día del cambio, `scripts/copiar-de-supabase.js` copia los
-códigos vigentes, los pedidos y la conexión (primero sin `--escribir` para ver qué copiaría).
+Desde el 2026-12-10 el panel corre en Cloud Run (servicio `panel-profesores`, proyecto `nova-school-f4f9c`) y guarda todo en
+Firestore (`datos.js`): los códigos en `tutor_access_codes` (la misma colección que leen los profesores), los pedidos en
+`panel_tiendanube_orders` y la conexión con la tienda en `panel_integrations`. En Cloud Run no necesita clave; en local,
+`FIRESTORE_PROJECT_ID` y `FIRESTORE_CREDENTIALS_PATH`. Publicar con `bash scripts/publicar.sh`. Supabase y Render se retiraron
+el 2026-12-19.
 
 ## Enlace de Tiendanube
 
@@ -61,7 +44,7 @@ entra directo a cada profesor. Código en `tiendanube.js`.
 
 Configuración (una sola vez):
 
-1. Ejecutar `supabase-tiendanube.sql` en Supabase (crea `panel_integrations` y `tiendanube_orders`).
+1. (Hecho) Las colecciones de Firestore se crean solas.
 2. Crear una app propia en partners.tiendanube.com (separada de la de Saber 11), distribución «Para sus clientes», con permiso de leer pedidos:
    - URL de redirección: `https://innova-school-panel.onrender.com/api/tiendanube/instalar`
    - Avisos de privacidad: `https://innova-school-panel.onrender.com/api/webhooks/tiendanube/privacidad/store-redact`,
@@ -72,7 +55,7 @@ Configuración (una sola vez):
 4. Instalar la app en la tienda: Tiendanube redirige a `/api/tiendanube/instalar`, que guarda el token y registra el
    aviso de pedido pagado.
 
-Pedidos sin correo enviado: `select * from tiendanube_orders where emailed_at is null;` en Supabase.
+Pedidos sin correo enviado: en Firestore, colección `panel_tiendanube_orders`, los que no tienen `emailed_at`.
 
 ## Profesores incluidos
 

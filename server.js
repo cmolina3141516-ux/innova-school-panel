@@ -12,8 +12,6 @@ const ADMIN_PASSCODE = String(process.env.ADMIN_PASSCODE || "").trim();
 if (ADMIN_PASSCODE.length < 12) {
   console.error("[admin] Falta ADMIN_PASSCODE (mínimo 12 caracteres): el panel de administrador queda cerrado.");
 }
-const SUPABASE_URL = String(process.env.SUPABASE_URL || "").replace(/\/+$/, "");
-const SUPABASE_SERVICE_ROLE_KEY = String(process.env.SUPABASE_SERVICE_ROLE_KEY || "");
 
 const MIME_TYPES = {
   ".css": "text/css; charset=utf-8",
@@ -27,8 +25,8 @@ const MIME_TYPES = {
   ".ico": "image/x-icon"
 };
 
-// Base de datos: Firestore (con FIRESTORE_PROJECT_ID) o Supabase (anterior).
-const store = createDataStore({ supabaseRequest, supabaseConfigured: Boolean(SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY) });
+// Base de datos: Firestore (con FIRESTORE_PROJECT_ID).
+const store = createDataStore();
 console.log(`[datos] ${store ? store.description || store.name : "sin base de datos"}.`);
 const tiendanube = createTiendanube({ store, isDatabaseConfigured });
 
@@ -64,7 +62,7 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === "GET" && url.pathname === "/api/admin/config") {
     sendJson(res, 200, {
-      supabaseEnabled: isDatabaseConfigured()
+      databaseEnabled: isDatabaseConfigured()
     });
     return;
   }
@@ -357,31 +355,6 @@ function requireText(value, label) {
   return text;
 }
 
-async function supabaseRequest(pathname, options = {}) {
-  const response = await fetch(`${SUPABASE_URL}/rest/v1/${pathname}`, {
-    method: options.method || "GET",
-    headers: {
-      apikey: SUPABASE_SERVICE_ROLE_KEY,
-      Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-      "Content-Type": "application/json",
-      Prefer: options.prefer || "return=representation"
-    },
-    body: options.body ? JSON.stringify(options.body) : undefined
-  });
-
-  if (!response.ok) {
-    const detail = await response.text();
-    throw new Error(`Supabase devolvió ${response.status}: ${detail || response.statusText}`);
-  }
-
-  if (response.status === 204) {
-    return null;
-  }
-
-  const text = await response.text();
-  return text ? JSON.parse(text) : null;
-}
-
 // Límite de intentos fallidos de la clave de administrador.
 // Por IP: 5 fallos en 15 minutos bloquean esa IP 15 minutos.
 // Global: 30 fallos en 15 minutos (de cualquier IP) bloquean el panel 15 minutos,
@@ -484,7 +457,7 @@ function safeEqual(a, b) {
 
 function ensureDatabaseConfigured() {
   if (!isDatabaseConfigured()) {
-    throw new Error("Falta configurar la base de datos (FIRESTORE_PROJECT_ID o Supabase).");
+    throw new Error("Falta configurar la base de datos (FIRESTORE_PROJECT_ID).");
   }
 }
 

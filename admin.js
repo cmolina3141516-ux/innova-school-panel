@@ -116,7 +116,7 @@ function unlockAdmin(passcode = adminPasscode, accesses = null) {
 
   if (Array.isArray(accesses)) {
     renderAccesses(accesses);
-    setStatus("Historial sincronizado con Supabase.", "success");
+    setStatus("Historial sincronizado con Google (Firestore).", "success");
     return;
   }
 
@@ -155,11 +155,11 @@ async function apiRequest(path, options = {}) {
 }
 
 async function loadAccessesFromServer() {
-  setStatus("Cargando accesos desde Supabase...");
+  setStatus("Cargando accesos desde Google (Firestore)...");
   try {
     const data = await apiRequest("/api/admin/accesses");
     renderAccesses(data.accesses || []);
-    setStatus("Historial sincronizado con Supabase.", "success");
+    setStatus("Historial sincronizado con Google (Firestore).", "success");
   } catch (error) {
     renderAccesses([]);
     setStatus(error.message, "error");
@@ -189,7 +189,7 @@ form?.addEventListener("submit", async (event) => {
 
   const submitButton = form.querySelector("button[type='submit']");
   submitButton.disabled = true;
-  submitButton.textContent = "Guardando en Supabase...";
+  submitButton.textContent = "Guardando en Google (Firestore)...";
   setStatus("Generando credencial...");
 
   const data = {
@@ -212,7 +212,7 @@ form?.addEventListener("submit", async (event) => {
     accessesCache.unshift(access);
     setOutput(access);
     renderAccesses(accessesCache);
-    setStatus("Credencial guardada en Supabase y lista para enviar.", "success");
+    setStatus("Credencial guardada en Google (Firestore) y lista para enviar.", "success");
     form.reset();
     document.querySelector("#maxSessionsPerDay").value = "3";
     document.querySelector("#maxMessagesPerDay").value = "30";
@@ -263,7 +263,7 @@ accessTableBody?.addEventListener("click", async (event) => {
         accessesCache[index] = result.access;
       }
       renderAccesses(accessesCache);
-      setStatus(`Código ${result.access.active ? "activado" : "desactivado"} en Supabase.`, "success");
+      setStatus(`Código ${result.access.active ? "activado" : "desactivado"} en Google (Firestore).`, "success");
     } catch (error) {
       setStatus(error.message, "error");
     } finally {

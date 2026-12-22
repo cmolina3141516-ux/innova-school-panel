@@ -16,7 +16,7 @@ SERVICE=panel-profesores
 REGION=us-central1
 PROJECT=nova-school-f4f9c
 SA="panel-profesores@${PROJECT}.iam.gserviceaccount.com"
-URL_FIJA="https://${SERVICE}-605963376380.${REGION}.run.app"
+URL_FIJA="https://profesores.virtualplanet-edu.co"  # dirección pública (correos y /entrar)
 SECRETS="ADMIN_PASSCODE=panel-admin-passcode:latest,TIENDANUBE_APP_SECRET=tiendanube-app-secret:latest,RESEND_API_KEY=resend-api-key:latest"
 VARS="FIRESTORE_PROJECT_ID=${PROJECT},TIENDANUBE_APP_ID=54002,APP_URL=${URL_FIJA}"
 for extra in MAIL_FROM TIENDANUBE_CONTACT_EMAIL MAIL_REPLY_TO; do

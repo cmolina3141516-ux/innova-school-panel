@@ -463,8 +463,9 @@ setInterval(() => {
 }, 10 * 60 * 1000).unref();
 
 function getClientIp(req) {
-  // Render pone la IP real del visitante al principio de x-forwarded-for.
-  const forwarded = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
+  // Google agrega la IP real al FINAL de x-forwarded-for; lo anterior lo puede inventar el visitante
+  // para saltarse el límite de intentos.
+  const forwarded = String(req.headers["x-forwarded-for"] || "").split(",").pop().trim();
   return forwarded || req.socket.remoteAddress || "desconocida";
 }
 

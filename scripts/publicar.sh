@@ -42,6 +42,8 @@ revisar() {
 desplegar() {
   local COMMIT="$1"; shift
   DIR="${TEMP:-/tmp}/panel-deploy-$COMMIT"
+  git worktree remove --force "$DIR" 2>/dev/null || true # restos de una publicación anterior
+  git worktree prune
   git worktree add --detach "$DIR" "$COMMIT" -q
   trap 'cd - >/dev/null 2>&1; git worktree remove --force "$DIR" 2>/dev/null || true; git worktree prune' EXIT
   ( cd "$DIR" && G deploy "$SERVICE" --source . --allow-unauthenticated --service-account "$SA" \

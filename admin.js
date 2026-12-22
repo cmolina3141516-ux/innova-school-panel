@@ -178,8 +178,14 @@ loginForm?.addEventListener("submit", async (event) => {
     unlockAdmin(passcode, data.accesses || []);
   } catch (error) {
     adminPasscode = "";
-    loginError.textContent = error.message || "Clave incorrecta. Intenta nuevamente.";
+    loginError.textContent = error.message === "No autorizado."
+      ? `Clave incorrecta: llegaron ${passcode.length} caracteres. Marca «Mostrar la clave» para revisarla.`
+      : error.message || "Clave incorrecta. Intenta nuevamente.";
   }
+});
+
+document.querySelector("#showPasscode")?.addEventListener("change", (event) => {
+  document.querySelector("#adminPasscode").type = event.target.checked ? "text" : "password";
 });
 
 logoutButton?.addEventListener("click", lockAdmin);

@@ -275,7 +275,7 @@ function buildAccessRecord(data) {
     order: String(data.order || "").trim(),
     active: true,
     expiresAt,
-    maxSessionsPerDay: Number(data.maxSessionsPerDay || 3),
+    maxSessionsPerDay: Number(data.maxSessionsPerDay || 20),
     maxMessagesPerDay: Number(data.maxMessagesPerDay || 30),
     createdAt: new Date().toISOString()
   };
@@ -299,7 +299,7 @@ function mapSupabaseAccess(row) {
     order,
     active: row.is_active !== false,
     expiresAt: row.expires_at,
-    maxSessionsPerDay: Number(row.max_sessions_per_day || 3),
+    maxSessionsPerDay: Math.max(Number(row.max_sessions_per_day) || 0, 20),
     maxMessagesPerDay: Number(row.max_messages_per_day || 30),
     createdAt: row.created_at
   };

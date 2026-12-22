@@ -199,7 +199,7 @@ form?.addEventListener("submit", async (event) => {
     tutor: document.querySelector("#tutorSelect").value,
     duration: document.querySelector("#durationSelect").value,
     order: document.querySelector("#orderNumber").value.trim(),
-    maxSessionsPerDay: Number(document.querySelector("#maxSessionsPerDay").value || 3),
+    maxSessionsPerDay: Number(document.querySelector("#maxSessionsPerDay").value || 20),
     maxMessagesPerDay: Number(document.querySelector("#maxMessagesPerDay").value || 30)
   };
 
@@ -214,7 +214,7 @@ form?.addEventListener("submit", async (event) => {
     renderAccesses(accessesCache);
     setStatus("Credencial guardada en Google (Firestore) y lista para enviar.", "success");
     form.reset();
-    document.querySelector("#maxSessionsPerDay").value = "3";
+    document.querySelector("#maxSessionsPerDay").value = "20";
     document.querySelector("#maxMessagesPerDay").value = "30";
   } catch (error) {
     setStatus(error.message, "error");

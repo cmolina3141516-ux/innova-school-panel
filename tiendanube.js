@@ -9,8 +9,13 @@
 // 3. Cada pedido se procesa una sola vez (tabla tiendanube_orders): si Tiendanube reenvía el aviso, se
 //    reutilizan los mismos códigos y el correo solo se reenvía si no salió.
 //
+// 4. Si el pedido se anula o se devuelve (order/cancelled, order/voided), sus códigos se desactivan y se avisa al
+//    administrador. Cinco días antes de vencer, el comprador recibe un aviso para renovar (handleExpirySweep).
+//    Es el mismo esquema de compra de la plataforma Saber 11, sin compartir nada con ella.
+//
 // Variables: TIENDANUBE_APP_ID, TIENDANUBE_APP_SECRET, APP_URL, RESEND_API_KEY, MAIL_FROM.
 // Opcionales: TIENDANUBE_CONTACT_EMAIL (correo de contacto de la app, va en el User-Agent), TIENDANUBE_PRODUCT_IDS (por defecto el producto de los profesores), TIENDANUBE_ACCESS_DAYS (30),
+// ADMIN_NOTIFY_EMAIL (a quién se le avisa si una venta necesita atención; por defecto, el correo de contacto),
 // MAIL_BCC (copia oculta de cada correo), MAIL_REPLY_TO, TIENDANUBE_API_BASE y RESEND_API_BASE (solo pruebas).
 
 const crypto = require("crypto");
@@ -27,6 +32,21 @@ const PRODUCT_IDS = String(process.env.TIENDANUBE_PRODUCT_IDS || "357172769")
   .filter(Boolean);
 const ACCESS_DAYS = Number(process.env.TIENDANUBE_ACCESS_DAYS || 30);
 const MAX_CODES_PER_ORDER = 30;
+// Eventos que el panel necesita de la tienda.
+const WEBHOOK_EVENTS = ["order/paid", "order/cancelled", "order/voided"];
+const EXPIRY_NOTICE_DAYS = 5;
+const REQUEST_TIMEOUT_MS = 10_000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const STORE_URL = "https://virtualplanet3.mitiendanube.com/productos/profesores-especialistas-con-i-a-er4s7/";
+// Variante de cada profesor en la tienda (las mismas de app.js): «Renovar» abre con ese profesor escogido.
+const STORE_VARIANTS = {
+  JULIAN: "1645336260",
+  ANDRES: "1645336261",
+  FELIPE: "1645336262",
+  MATEO: "1645336263",
+  EMILY: "1645336264",
+  LAURA: "1645336265"
+};
 const WHATSAPP_URL = "https://wa.me/573013364867";
 
 // Nombre en la variante → profesor. El valor de la variante empieza por el nombre («Julián - Física…»).
@@ -69,7 +89,8 @@ function createTiendanube({ store, isDatabaseConfigured }) {
       throw new Error(`Tienda ${storeId} sin conectar: instala la app del panel en Tiendanube.`);
     }
     const response = await fetch(`${TN_API}/${encodeURIComponent(storeId)}/orders/${encodeURIComponent(orderId)}`, {
-      headers: { Authentication: `bearer ${integration.accessToken}`, "User-Agent": USER_AGENT }
+      headers: { Authentication: `bearer ${integration.accessToken}`, "User-Agent": USER_AGENT },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
     });
     if (!response.ok) {
       throw new Error(`Tiendanube respondió ${response.status} al consultar el pedido ${orderId}.`);
@@ -82,6 +103,7 @@ function createTiendanube({ store, isDatabaseConfigured }) {
   function tutorUnits(order) {
     const units = [];
     const unknown = [];
+    let purchased = 0;
     for (const line of order.products || []) {
       if (!PRODUCT_IDS.includes(String(line.product_id ?? ""))) {
         continue;
@@ -92,11 +114,12 @@ function createTiendanube({ store, isDatabaseConfigured }) {
         unknown.push(String(line.name || line.variant_id || "producto sin nombre"));
         continue;
       }
+      purchased += quantity;
       for (let i = 0; i < quantity && units.length < MAX_CODES_PER_ORDER; i += 1) {
         units.push(key);
       }
     }
-    return { units, unknown };
+    return { units, unknown, purchased };
   }
 
   function tutorKeyFromLine(line) {
@@ -114,13 +137,17 @@ function createTiendanube({ store, isDatabaseConfigured }) {
     return "";
   }
 
+  // Pedido anulado o devuelto: sus códigos dejan de servir.
+  const isOrderReversed = (order) =>
+    order.status === "cancelled" || order.payment_status === "refunded" || order.payment_status === "voided";
+
   const buyerOf = (order) => ({
     email: String(order.contact_email || order.customer?.email || "").trim().toLowerCase(),
     name: String(order.contact_name || order.customer?.name || "").trim()
   });
 
   // ---------------------------------------------------------------------------------------------
-  // Webhook «pedido pagado». Devuelve { status, body }.
+  // Avisos de pedidos: pagado, anulado o devuelto. Devuelve { status, body }.
   async function handleOrderWebhook(rawBody, signature) {
     if (!isDatabaseConfigured()) {
       return { status: 500, body: { error: "Base de datos no configurada" } };
@@ -136,27 +163,55 @@ function createTiendanube({ store, isDatabaseConfigured }) {
       return { status: 400, body: { error: "JSON inválido" } };
     }
     const { event, id: orderId, store_id: storeId } = payload || {};
-    if (event !== "order/paid" || !orderId) {
+    if (!orderId) {
+      return { status: 200, body: { ignored: true } };
+    }
+    const orderKey = String(orderId);
+    if (event === "order/cancelled" || event === "order/voided") {
+      return handleReversal(String(storeId ?? ""), orderKey, event);
+    }
+    if (event !== "order/paid") {
       return { status: 200, body: { ignored: true } };
     }
 
-    const orderKey = String(orderId);
     let record = await getOrderRecord(orderKey);
+    if (record?.reversed_at) {
+      // Se había anulado. Un aviso viejo repetido no lo revive; solo si la tienda dice que hoy está pagado.
+      const order = await fetchOrder(String(storeId ?? ""), orderKey);
+      if (order.payment_status !== "paid" || isOrderReversed(order)) {
+        return { status: 200, body: { ignored: true } };
+      }
+      await setCodesActive(record, true);
+      const status = record.emailed_at ? "enviado" : "pendiente";
+      await patchOrder(orderKey, { reversed_at: null, reversed_reason: null, status });
+      record = { ...record, reversed_at: null, status };
+    }
     if (!record) {
       // El cuerpo del aviso solo trae el id: el pedido se confirma con la API de Tiendanube.
       const order = await fetchOrder(String(storeId ?? ""), orderKey);
-      if (order.payment_status && order.payment_status !== "paid") {
+      if (order.payment_status !== "paid" || isOrderReversed(order)) {
         return { status: 200, body: { ignored: true } };
       }
-      const { units, unknown } = tutorUnits(order);
+      const { units, unknown, purchased } = tutorUnits(order);
+      const buyer = buyerOf(order);
+      const label = `pedido ${order.number ?? orderKey}`;
       if (unknown.length) {
         console.error(`[tiendanube] Pedido ${orderKey}: no se reconoció el profesor en ${unknown.join(" | ")}.`);
+        await notifyAdmin(`Venta sin profesor reconocido · ${label}`, [
+          `El ${label} (${buyer.email || "sin correo"}) está pagado, pero no se reconoció el profesor en: ${unknown.join(" | ")}.`,
+          "Revisa las opciones de «Profesor» del producto en Tiendanube y crea a mano el código que falta."
+        ], `nova-unknown-${orderKey}`);
       }
       if (!units.length) {
         return { status: 200, body: { ignored: true } };
       }
+      if (purchased > units.length) {
+        await notifyAdmin(`Pedido con ${purchased} accesos · solo se crearon ${units.length}`, [
+          `El ${label} (${buyer.email || "sin correo"}) compró ${purchased} accesos; el panel crea máximo ${MAX_CODES_PER_ORDER} por pedido.`,
+          `Crea a mano los ${purchased - units.length} que faltan y envíaselos al comprador.`
+        ], `nova-overcap-${orderKey}`);
+      }
 
-      const buyer = buyerOf(order);
       const expiresAt = new Date(Date.now() + ACCESS_DAYS * 24 * 60 * 60 * 1000).toISOString();
       const codes = units.map((key) => ({ code: buildAccessCode(key), tutor: key }));
       // Se reserva el pedido con sus códigos antes de crearlos: si Tiendanube reenvía el aviso
@@ -169,6 +224,7 @@ function createTiendanube({ store, isDatabaseConfigured }) {
         buyer_name: buyer.name || null,
         codes,
         expires_at: expiresAt,
+        expiry_notice: "pendiente",
         status: unknown.length ? "revisar" : "pendiente"
       });
       record = claimed || (await getOrderRecord(orderKey));
@@ -180,12 +236,20 @@ function createTiendanube({ store, isDatabaseConfigured }) {
     await ensureAccessCodes(record);
 
     if (!record.emailed_at) {
-      if (!record.buyer_email) {
-        console.error(`[tiendanube] Pedido ${orderKey} sin correo del comprador: los códigos quedaron en el panel.`);
-        return { status: 200, body: { success: true, emailed: false } };
-      }
-      if (!isMailConfigured()) {
-        console.error("[tiendanube] Faltan RESEND_API_KEY o MAIL_FROM: los códigos quedaron en el panel sin enviar.");
+      const label = `pedido ${record.order_number || orderKey}`;
+      const cantSend = !record.buyer_email
+        ? "El pedido no trae el correo del comprador."
+        : !isMailConfigured()
+          ? "El correo del panel no está configurado (RESEND_API_KEY o MAIL_FROM)."
+          : "";
+      if (cantSend) {
+        console.error(`[tiendanube] Pedido ${orderKey}: los códigos quedaron en el panel sin enviar. ${cantSend}`);
+        await patchOrder(orderKey, { email_error: cantSend });
+        await notifyAdmin(`Venta sin correo al comprador · ${label}`, [
+          `${cantSend} ${record.buyer_name || "El comprador"} pagó y no ha recibido su acceso.`,
+          ...codeLines(record),
+          "Envíaselo tú por WhatsApp o correo cuanto antes."
+        ], `nova-nomail-${orderKey}`);
         return { status: 200, body: { success: true, emailed: false } };
       }
       // Solo un aviso envía el correo: se reserva el envío antes de mandarlo.
@@ -199,6 +263,11 @@ function createTiendanube({ store, isDatabaseConfigured }) {
         const message = String(error?.message || error).slice(0, 300);
         console.error(`[tiendanube] No se pudo enviar el correo del pedido ${orderKey}: ${message}`);
         await patchOrder(orderKey, { email_error: message, status: "pendiente" });
+        await notifyAdmin(`No se pudo enviar el acceso · ${label}`, [
+          `El correo para ${record.buyer_name || "el comprador"} (${record.buyer_email}) falló: ${message}`,
+          ...codeLines(record),
+          "Tiendanube volverá a intentarlo solo. Si el correo del comprador está mal escrito, envíaselo tú."
+        ], `nova-mailfail-${orderKey}`);
         // Error para que Tiendanube vuelva a intentar más tarde.
         return { status: 500, body: { error: "No se pudo enviar el correo" } };
       }
@@ -206,6 +275,132 @@ function createTiendanube({ store, isDatabaseConfigured }) {
 
     // Los códigos nunca se devuelven en esta respuesta.
     return { status: 200, body: { success: true } };
+  }
+
+  // Pedido anulado o devuelto: los códigos se desactivan (los profesores los rechazan desde el siguiente mensaje).
+  async function handleReversal(storeId, orderKey, event) {
+    const order = await fetchOrder(storeId, orderKey);
+    if (!isOrderReversed(order)) {
+      return { status: 200, body: { ignored: true } };
+    }
+    const record = await getOrderRecord(orderKey);
+    if (!record || record.reversed_at) {
+      return { status: 200, body: { success: true } };
+    }
+    const reason = `${event} (estado ${order.status || "?"}, pago ${order.payment_status || "?"})`;
+    // Primero se marca el pedido: así un aviso de pago en camino ya no envía el correo.
+    await patchOrder(orderKey, { reversed_at: new Date().toISOString(), reversed_reason: reason, status: "anulado" });
+    try {
+      await setCodesActive(record, false);
+    } catch (error) {
+      // Se desmarca para que el reintento de Tiendanube vuelva a desactivarlos.
+      await patchOrder(orderKey, { reversed_at: null, reversed_reason: null, status: record.status });
+      throw error;
+    }
+    console.warn(`[tiendanube] Pedido ${orderKey} anulado: ${(record.codes || []).length} códigos desactivados.`);
+    await notifyAdmin(`Pedido anulado · pedido ${record.order_number || orderKey}`, [
+      `Tiendanube avisó que el pedido ${record.order_number || orderKey} (${record.buyer_email || "sin correo"}) se anuló o se devolvió.`,
+      "Sus accesos quedaron desactivados:",
+      ...codeLines(record),
+      "Si fue un error, puedes volver a activarlos en el administrador."
+    ], `nova-revoke-${orderKey}-${event.replace("/", "-")}`);
+    return { status: 200, body: { success: true } };
+  }
+
+  async function setCodesActive(record, active) {
+    for (const { code } of record.codes || []) {
+      await store.codes.setActive(code, active);
+    }
+  }
+
+  const codeLines = (record) =>
+    (record.codes || []).map(({ code, tutor }) => `• ${TUTORS[tutor]?.name || tutor}: ${code}`);
+
+  // Aviso interno al administrador. Nunca rompe la venta: si el correo falla, queda en el registro.
+  async function notifyAdmin(subject, paragraphs, idempotencyKey) {
+    const to = String(process.env.ADMIN_NOTIFY_EMAIL || process.env.TIENDANUBE_CONTACT_EMAIL || "").trim();
+    if (!to || !isMailConfigured()) {
+      console.error(`[aviso sin enviar] ${subject}`);
+      return;
+    }
+    try {
+      await sendMail({ to, subject: `[Profesores] ${subject}`, idempotencyKey, ...renderNotice(["Hola, Carlos:", ...paragraphs]) });
+    } catch (error) {
+      console.error(`[aviso sin enviar] ${subject}: ${String(error?.message || error).slice(0, 200)}`);
+    }
+  }
+
+  function renderNotice(paragraphs, button) {
+    const lines = button ? [...paragraphs, `${button.label}: ${button.url}`] : paragraphs;
+    const text = [...lines, "Virtual Planet"].join("\n\n");
+    const html = `<div style="font-family:Arial,sans-serif;max-width:540px;margin:auto;color:#1e293b">
+  ${paragraphs.map((p) => `<p>${escapeHtml(p)}</p>`).join("\n  ")}
+  ${button ? `<p style="margin:22px 0"><a href="${escapeHtml(button.url)}" style="background:#1d4e89;color:#ffffff;padding:12px 24px;border-radius:999px;text-decoration:none;font-weight:bold">${escapeHtml(button.label)}</a></p>` : ""}
+  <p style="font-size:13px;color:#475569">Virtual Planet</p>
+</div>`;
+    return { html, text };
+  }
+
+  // Tarea diaria: avisa al comprador cinco días antes de que venzan sus profesores. Cada pedido se avisa una vez.
+  // Con dryRun solo cuenta a cuántos les escribiría.
+  async function handleExpirySweep({ dryRun = false } = {}) {
+    if (!isDatabaseConfigured() || (!dryRun && !isMailConfigured())) {
+      return { status: 500, body: { error: "Falta configurar la base de datos o el correo" } };
+    }
+    const now = Date.now();
+    const result = { checked: 0, sent: 0, skipped: 0, failed: 0, dryRun };
+    for (const record of await store.orders.listExpiryPending()) {
+      result.checked += 1;
+      const left = new Date(record.expires_at).getTime() - now;
+      if (record.reversed_at) {
+        continue; // si se reactiva, todavía puede recibir el aviso
+      }
+      if (left <= 0 || !record.buyer_email) {
+        result.skipped += 1;
+        if (!dryRun) {
+          await patchOrder(record.order_id, { expiry_notice: "omitido" });
+        }
+        continue;
+      }
+      if (left > EXPIRY_NOTICE_DAYS * DAY_MS) {
+        continue;
+      }
+      if (dryRun) {
+        result.sent += 1;
+        continue;
+      }
+      try {
+        await sendExpiryEmail(record);
+        await patchOrder(record.order_id, { expiry_notice: "enviado" });
+        result.sent += 1;
+      } catch (error) {
+        console.error(`[vigencia] No se pudo avisar el pedido ${record.order_id}: ${String(error?.message || error).slice(0, 200)}`);
+        result.failed += 1;
+      }
+    }
+    return { status: 200, body: result };
+  }
+
+  async function sendExpiryEmail(record) {
+    const keys = [...new Set((record.codes || []).map(({ tutor }) => tutor))];
+    const names = keys.map((key) => TUTORS[key]?.name || key);
+    const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} y ${names[names.length - 1]}` : names[0];
+    const firstName = String(record.buyer_name || "").split(/\s+/)[0];
+    const variant = keys.length === 1 ? STORE_VARIANTS[keys[0]] : "";
+    await sendMail({
+      to: record.buyer_email,
+      subject: `Tu acceso a ${names.length > 1 ? "tus profesores" : list} termina pronto · Nova School`,
+      idempotencyKey: `nova-vence-${record.order_id}`,
+      ...renderNotice(
+        [
+          firstName ? `Hola, ${firstName}:` : "Hola:",
+          `El acceso a ${list} de Nova School termina el ${formatDate(record.expires_at)}.`,
+          "Si el estudiante quiere seguir aprendiendo, puedes comprar un mes más. Te llegará un acceso nuevo a este correo.",
+          `Si tienes alguna pregunta, escríbenos por WhatsApp: ${WHATSAPP_URL}`
+        ],
+        { label: "Renovar por un mes más", url: variant ? `${STORE_URL}?variant=${variant}` : STORE_URL }
+      )
+    });
   }
 
   async function getOrderRecord(orderId) {
@@ -254,18 +449,26 @@ function createTiendanube({ store, isDatabaseConfigured }) {
     return Boolean(process.env.RESEND_API_KEY && process.env.MAIL_FROM);
   }
 
-  async function sendMail({ to, subject, html, text }) {
+  // idempotencyKey: Resend no envía dos veces el mismo correo aunque se repita la solicitud.
+  async function sendMail({ to, subject, html, text, idempotencyKey }) {
     const body = { from: process.env.MAIL_FROM, to: [to], subject, html, text };
     if (process.env.MAIL_BCC) {
       body.bcc = String(process.env.MAIL_BCC).split(",").map((s) => s.trim()).filter(Boolean);
     }
-    if (process.env.MAIL_REPLY_TO) {
-      body.reply_to = process.env.MAIL_REPLY_TO;
+    // Las respuestas de los compradores llegan a un buzón que sí se lee.
+    const replyTo = process.env.MAIL_REPLY_TO || process.env.TIENDANUBE_CONTACT_EMAIL;
+    if (replyTo) {
+      body.reply_to = replyTo;
     }
     const response = await fetch(`${RESEND_API}/emails`, {
       method: "POST",
-      headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, "Content-Type": "application/json" },
-      body: JSON.stringify(body)
+      headers: {
+        Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+        "Content-Type": "application/json",
+        ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey.slice(0, 256) } : {})
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
     });
     if (!response.ok) {
       throw new Error(`Resend respondió ${response.status}: ${await response.text()}`);
@@ -348,7 +551,13 @@ function createTiendanube({ store, isDatabaseConfigured }) {
       `Si tienes algún problema, escríbenos por WhatsApp: ${WHATSAPP_URL}`
     ];
     const { html, text } = renderAccessEmail({ hello, intro, items: codes, notes });
-    await sendMail({ to: record.buyer_email, subject, html, text });
+    await sendMail({
+      to: record.buyer_email,
+      subject,
+      html,
+      text,
+      idempotencyKey: record.test ? undefined : `nova-codes-${record.order_id}`
+    });
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -467,23 +676,26 @@ function createTiendanube({ store, isDatabaseConfigured }) {
     const headers = { Authentication: `bearer ${token.access_token}`, "User-Agent": USER_AGENT, "Content-Type": "application/json" };
     const hookUrl = `${appUrl}/api/webhooks/tiendanube`;
     const hooks = await (await fetch(`${TN_API}/${storeId}/webhooks`, { headers })).json().catch(() => []);
-    // Avisos de pedido pagado que apuntan a otra dirección (por ejemplo, el panel viejo de Render): se borran,
+    // Avisos de pedidos que apuntan a otra dirección (por ejemplo, el panel viejo de Render): se borran,
     // para que un pedido no lo procesen dos paneles ni llegue el correo dos veces.
     for (const hook of Array.isArray(hooks) ? hooks : []) {
-      if (hook.event === "order/paid" && hook.url !== hookUrl && hook.id) {
+      if (WEBHOOK_EVENTS.includes(hook.event) && hook.url !== hookUrl && hook.id) {
         await fetch(`${TN_API}/${storeId}/webhooks/${encodeURIComponent(hook.id)}`, { method: "DELETE", headers });
-        console.log(`[tiendanube] Aviso viejo de pedido pagado borrado (${hook.url}).`);
+        console.log(`[tiendanube] Aviso viejo ${hook.event} borrado (${hook.url}).`);
       }
     }
-    if (!Array.isArray(hooks) || !hooks.some((hook) => hook.event === "order/paid" && hook.url === hookUrl)) {
+    for (const event of WEBHOOK_EVENTS) {
+      if (Array.isArray(hooks) && hooks.some((hook) => hook.event === event && hook.url === hookUrl)) {
+        continue;
+      }
       const created = await fetch(`${TN_API}/${storeId}/webhooks`, {
         method: "POST",
         headers,
-        body: JSON.stringify({ event: "order/paid", url: hookUrl })
+        body: JSON.stringify({ event, url: hookUrl })
       });
       if (!created.ok) {
-        console.error("[tiendanube] No se pudo registrar el aviso de pedido pagado:", created.status, await created.text());
-        return { status: 502, text: "La tienda se autorizó, pero no se pudo registrar el aviso de pedidos pagados. Inténtalo de nuevo." };
+        console.error(`[tiendanube] No se pudo registrar el aviso ${event}:`, created.status, await created.text());
+        return { status: 502, text: "La tienda se autorizó, pero no se pudieron registrar los avisos de pedidos. Inténtalo de nuevo." };
       }
     }
 
@@ -538,7 +750,7 @@ function createTiendanube({ store, isDatabaseConfigured }) {
       throw new Error("Escribe un correo válido.");
     }
     if (!isMailConfigured()) {
-      throw new Error("Faltan RESEND_API_KEY o MAIL_FROM en Render.");
+      throw new Error("Faltan RESEND_API_KEY o MAIL_FROM en el servidor.");
     }
     await sendCodesEmail({
       test: true,
@@ -554,7 +766,7 @@ function createTiendanube({ store, isDatabaseConfigured }) {
     console.log("[tiendanube] Correo de prueba enviado desde el panel.");
   }
 
-  return { handleOrderWebhook, handleInstall, handlePrivacyWebhook, handleRecovery, sendTestEmail, tutorUnits, isValidSignature };
+  return { handleOrderWebhook, handleInstall, handlePrivacyWebhook, handleRecovery, handleExpirySweep, sendTestEmail, tutorUnits, isValidSignature };
 }
 
 // Código del profesor con azar criptográfico: PREFIJO-XXXX-XXXX-AAAAMMDD.
@@ -585,4 +797,4 @@ function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
 
-module.exports = { createTiendanube, buildAccessCode, TUTORS };
+module.exports = { createTiendanube, buildAccessCode, TUTORS, WEBHOOK_EVENTS };

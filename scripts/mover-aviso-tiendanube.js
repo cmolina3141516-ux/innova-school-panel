@@ -1,4 +1,4 @@
-// Mueve el aviso «pedido pagado» de Tiendanube al panel nuevo, con el token guardado en Firestore
+// Deja los avisos de pedidos de Tiendanube (pagado, anulado, devuelto) apuntando a este panel, con el token guardado en Firestore
 // (panel_integrations/tiendanube, copiado desde Supabase). No hace falta reinstalar la app.
 //
 //   node scripts/mover-aviso-tiendanube.js            Solo muestra los avisos actuales y lo que haría.
@@ -7,6 +7,7 @@
 // Variables: FIRESTORE_PROJECT_ID, FIRESTORE_CREDENTIALS_PATH (en local), FIRESTORE_PANEL_PREFIX (panel_),
 // APP_URL (dirección del panel nuevo), TIENDANUBE_CONTACT_EMAIL (para el User-Agent que pide Tiendanube).
 const { createFirestoreClient } = require("../firestore");
+const { WEBHOOK_EVENTS } = require("../tiendanube");
 
 const APPLY = process.argv.includes("--aplicar");
 const TN_API = String(process.env.TIENDANUBE_API_BASE || "https://api.tiendanube.com/v1").replace(/\/+$/, "");
@@ -43,18 +44,18 @@ const hookUrl = `${appUrl}/api/webhooks/tiendanube`;
   const hooks = await list();
   console.log(`Tienda ${integration.storeId}. Avisos actuales de la app:`);
   for (const hook of hooks) console.log(`  #${hook.id} ${hook.event} → ${hook.url}`);
-  const paid = hooks.filter((hook) => hook.event === "order/paid");
-  const old = paid.filter((hook) => hook.url !== hookUrl);
-  const hasNew = paid.some((hook) => hook.url === hookUrl);
-  console.log(`Plan: ${hasNew ? "el aviso nuevo ya existe" : `crear order/paid → ${hookUrl}`}; borrar ${old.length} aviso(s) viejo(s) de pedido pagado.`);
+  const ours = hooks.filter((hook) => WEBHOOK_EVENTS.includes(hook.event));
+  const old = ours.filter((hook) => hook.url !== hookUrl);
+  const missing = WEBHOOK_EVENTS.filter((event) => !ours.some((hook) => hook.event === event && hook.url === hookUrl));
+  console.log(`Plan: crear ${missing.length ? `${missing.join(", ")} → ${hookUrl}` : "ninguno (ya existen)"}; borrar ${old.length} aviso(s) viejo(s).`);
   if (!APPLY) {
     console.log("SIMULACRO: no se cambió nada. Para aplicarlo: --aplicar");
     return;
   }
-  if (!hasNew) {
-    const created = await fetch(base, { method: "POST", headers, body: JSON.stringify({ event: "order/paid", url: hookUrl }) });
-    if (!created.ok) throw new Error(`No se pudo crear el aviso nuevo (${created.status}): ${(await created.text()).slice(0, 200)}`);
-    console.log("Aviso nuevo creado.");
+  for (const event of missing) {
+    const created = await fetch(base, { method: "POST", headers, body: JSON.stringify({ event, url: hookUrl }) });
+    if (!created.ok) throw new Error(`No se pudo crear el aviso ${event} (${created.status}): ${(await created.text()).slice(0, 200)}`);
+    console.log(`Aviso ${event} creado.`);
   }
   for (const hook of old) {
     const deleted = await fetch(`${base}/${encodeURIComponent(hook.id)}`, { method: "DELETE", headers });

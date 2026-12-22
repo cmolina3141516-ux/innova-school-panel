@@ -18,6 +18,10 @@ PROJECT=nova-school-f4f9c
 SA="panel-profesores@${PROJECT}.iam.gserviceaccount.com"
 URL_FIJA="https://profesores.virtualplanet-edu.co"  # dirección pública (correos y /entrar)
 SECRETS="ADMIN_PASSCODE=panel-admin-passcode:latest,TIENDANUBE_APP_SECRET=tiendanube-app-secret:latest,RESEND_API_KEY=resend-api-key:latest"
+# Clave de la tarea diaria de vencimientos (Cloud Scheduler). Si el secreto no existe, la tarea queda cerrada.
+if gcloud secrets describe panel-cron-secret --project "$PROJECT" >/dev/null 2>&1; then
+  SECRETS="$SECRETS,CRON_SECRET=panel-cron-secret:latest"
+fi
 VARS="FIRESTORE_PROJECT_ID=${PROJECT},TIENDANUBE_APP_ID=54002,APP_URL=${URL_FIJA}"
 for extra in MAIL_FROM TIENDANUBE_CONTACT_EMAIL MAIL_REPLY_TO; do
   if [ -n "${!extra:-}" ]; then VARS="$VARS,$extra=${!extra}"; fi

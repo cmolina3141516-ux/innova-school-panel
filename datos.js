@@ -22,7 +22,7 @@ function createDataStore() {
 //   panel_tiendanube_orders/{pedido}
 //   panel_integrations/{clave}
 const CODE_DATES = ["expires_at", "created_at"];
-const ORDER_DATES = ["expires_at", "emailed_at", "created_at", "updated_at"];
+const ORDER_DATES = ["expires_at", "emailed_at", "created_at", "updated_at", "reversed_at"];
 
 function createFirestoreStore({ projectId, credentialsPath, tutorPrefix, panelPrefix }) {
   const db = createFirestoreClient({ projectId, credentialsPath });
@@ -147,6 +147,11 @@ function createFirestoreStore({ projectId, credentialsPath, tutorPrefix, panelPr
           }
           throw error;
         }
+      },
+      // Pedidos a los que todavía no se les avisa que su acceso va a vencer.
+      async listExpiryPending() {
+        const rows = await db.queryEqual(ORDERS, { expiry_notice: "pendiente" }, 1000);
+        return rows.map((row) => orderOut(row.id, row.data));
       },
       async patch(orderId, values) {
         await db.commit([

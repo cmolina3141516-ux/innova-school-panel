@@ -140,6 +140,25 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // Tarea diaria (Cloud Scheduler, cabecera X-Cron-Secret): avisa a los compradores antes de que venza su acceso.
+  if (req.method === "POST" && url.pathname === "/api/cron/vigencia") {
+    const secret = String(process.env.CRON_SECRET || "").trim();
+    if (secret.length < 24 || !safeEqual(String(req.headers["x-cron-secret"] || ""), secret)) {
+      sendJson(res, 401, { error: "No autorizado" });
+      return;
+    }
+    try {
+      const body = await readJsonBody(req);
+      const result = await tiendanube.handleExpirySweep({ dryRun: body.dryRun === true });
+      console.log(`[vigencia] ${JSON.stringify(result.body)}`);
+      sendJson(res, result.status, result.body);
+    } catch (error) {
+      console.error("[vigencia] Error:", getErrorMessage(error));
+      sendJson(res, 500, { error: "Error interno" });
+    }
+    return;
+  }
+
   // Tiendanube: aviso de pedido pagado → códigos y correo automático (tiendanube.js).
   if (req.method === "POST" && url.pathname === "/api/webhooks/tiendanube") {
     try {

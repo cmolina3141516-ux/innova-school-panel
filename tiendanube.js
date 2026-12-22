@@ -34,6 +34,18 @@ const ACCESS_DAYS = Number(process.env.TIENDANUBE_ACCESS_DAYS || 30);
 const MAX_CODES_PER_ORDER = 30;
 // Eventos que el panel necesita de la tienda.
 const WEBHOOK_EVENTS = ["order/paid", "order/cancelled", "order/voided"];
+// Cómo prepararse y qué incluye el acceso. Si cambian los límites de los profesores (ACCESS_LIMITS y ENERGY_COST
+// en tutor-fisica/server.js), cambiar también este texto y el de index.html.
+const STUDY_TIPS = {
+  title: "Para que cada sesión rinda",
+  steps: [
+    "Antes: lee el tema, reúne tus apuntes y fuentes, intenta un ejercicio y anota en qué punto te quedaste.",
+    "Durante: muéstrale a tu profesor lo que hiciste y trabajen una idea a la vez.",
+    "Después: explica lo aprendido con tus palabras y resuelve otro ejercicio sin ayuda."
+  ],
+  limits:
+    "Cada sesión dura hasta 45 minutos, como una clase, y hay 30 mensajes al día por profesor. Una foto o un documento equivale a 4 mensajes, y una imagen creada por el profesor, a 9."
+};
 const EXPIRY_NOTICE_DAYS = 5;
 const REQUEST_TIMEOUT_MS = 10_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -485,7 +497,8 @@ function createTiendanube({ store, isDatabaseConfigured }) {
       const share = [
         `Hola. Este es tu acceso a ${info.name} (${info.subject}) de Nova School${until ? `, válido hasta el ${until}` : ""}.`,
         `Entra aquí: ${link}`,
-        "Ábrelo en tu celular o computador: quedará guardado para la próxima vez."
+        "Ábrelo en tu celular o computador: quedará guardado para la próxima vez.",
+        "Antes de entrar, ten a la mano tu cuaderno y la pregunta que quieres resolver."
       ].join("\n");
       return { ...info, code, link, until, whatsapp: `https://wa.me/?text=${encodeURIComponent(share)}` };
     });
@@ -503,6 +516,10 @@ function createTiendanube({ store, isDatabaseConfigured }) {
         `  Enviar al estudiante por WhatsApp: ${card.whatsapp}`,
         ""
       ]),
+      STUDY_TIPS.title,
+      ...STUDY_TIPS.steps.map((step) => `- ${step}`),
+      STUDY_TIPS.limits,
+      "",
       ...notes,
       "",
       "Virtual Planet"
@@ -521,6 +538,11 @@ function createTiendanube({ store, isDatabaseConfigured }) {
   <p>${escapeHtml(hello)}</p>
   <p>${escapeHtml(intro)}</p>
   ${cards.map(cardHtml).join("")}
+  <div style="border-left:3px solid #efb64a;padding:2px 0 2px 16px;margin:22px 0">
+    <p style="margin:0 0 6px;font-weight:bold;color:#0f172a">${escapeHtml(STUDY_TIPS.title)}</p>
+    ${STUDY_TIPS.steps.map((step) => `<p style="margin:0 0 4px;font-size:14px">${escapeHtml(step)}</p>`).join("\n    ")}
+    <p style="margin:10px 0 0;font-size:13px;color:#475569">${escapeHtml(STUDY_TIPS.limits)}</p>
+  </div>
   ${notes.map((note) => `<p style="font-size:13px;color:#475569">${escapeHtml(note)}</p>`).join("\n  ")}
   <p style="font-size:13px;color:#475569">Virtual Planet</p>
 </div>`;

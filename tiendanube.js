@@ -19,7 +19,7 @@ const TN_API = String(process.env.TIENDANUBE_API_BASE || "https://api.tiendanube
 const TN_AUTH_URL = process.env.TIENDANUBE_AUTH_URL || "https://www.tiendanube.com/apps/authorize/token";
 const RESEND_API = String(process.env.RESEND_API_BASE || "https://api.resend.com").replace(/\/+$/, "");
 // Tiendanube pide identificar cada consulta con el nombre de la app y el correo de contacto registrado.
-const USER_AGENT = `Profesores IA - Nova School (${process.env.TIENDANUBE_CONTACT_EMAIL || "https://innova-school-panel.onrender.com"})`;
+const USER_AGENT = `Profesores IA - Nova School (${process.env.TIENDANUBE_CONTACT_EMAIL || "https://panel-profesores-605963376380.us-central1.run.app"})`;
 // «PROFESORES ESPECIALISTAS CON I.A. (1 mes de acompañamiento full)» en virtualplanet3.mitiendanube.com.
 const PRODUCT_IDS = String(process.env.TIENDANUBE_PRODUCT_IDS || "357172769")
   .split(",")
@@ -325,7 +325,7 @@ function createTiendanube({ store, isDatabaseConfigured }) {
   }
 
   function recoveryUrl() {
-    const appUrl = String(process.env.APP_URL || "https://innova-school-panel.onrender.com").replace(/\/+$/, "");
+    const appUrl = String(process.env.APP_URL || "https://panel-profesores-605963376380.us-central1.run.app").replace(/\/+$/, "");
     return `${appUrl}/entrar`;
   }
 

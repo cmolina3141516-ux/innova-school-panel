@@ -29,7 +29,7 @@ function buildAccessUrl(tutorUrl, code) {
 
 function buildCredentialText(access) {
   return [
-    "Credencial de acceso - Innova School",
+    "Credencial de acceso - Nova School",
     "",
     `Estudiante: ${access.studentName}`,
     `Grado: ${access.grade}`,
@@ -278,7 +278,7 @@ exportButton?.addEventListener("click", () => {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `innova-school-accesos-${stamp}.json`;
+  link.download = `nova-school-accesos-${stamp}.json`;
   link.click();
   URL.revokeObjectURL(url);
 });

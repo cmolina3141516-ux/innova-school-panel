@@ -13,7 +13,7 @@ const storeUrlFor = (teacher) =>
   STORE_VARIANTS[teacher] ? `${STORE_URL}?variant=${STORE_VARIANTS[teacher]}` : STORE_URL;
 const WHATSAPP_NUMBER = "573013364867";
 const WHATSAPP_MESSAGE = [
-  "Hola, solicito acceso a Innova School.",
+  "Hola, solicito acceso a Nova School.",
   "",
   "Nombre:",
   "Grado:",

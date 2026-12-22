@@ -1,8 +1,8 @@
 {
-  "name": "innova-school-ai-tutors",
+  "name": "nova-school-ai-tutors",
   "version": "1.0.0",
   "private": true,
-  "description": "Landing y panel admin de accesos para profesores IA de Innova School.",
+  "description": "Landing y panel admin de accesos para profesores IA de Nova School.",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"

@@ -20,6 +20,7 @@ const MIME_TYPES = {
   ".json": "application/json; charset=utf-8",
   ".png": "image/png",
   ".jpg": "image/jpeg",
+  ".webp": "image/webp",
   ".jpeg": "image/jpeg",
   ".svg": "image/svg+xml",
   ".ico": "image/x-icon"
@@ -187,7 +188,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(port, () => {
-  console.log(`Innova School admin disponible en http://localhost:${port}`);
+  console.log(`Nova School admin disponible en http://localhost:${port}`);
 });
 
 async function createAccess(payload) {

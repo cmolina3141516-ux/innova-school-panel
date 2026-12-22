@@ -1,4 +1,16 @@
 const STORE_URL = "https://virtualplanet3.mitiendanube.com/productos/profesores-especialistas-con-i-a-er4s7/";
+// Variante «Profesor» de cada uno en Tiendanube: la tienda abre con ese profesor ya escogido
+// (sin esto siempre aparece Julián). Si se recrean las variantes en la tienda, actualizar estos números.
+const STORE_VARIANTS = {
+  "Profesor Julian": "1645336260",
+  "Profesor Andres": "1645336261",
+  "Profesor Felipe": "1645336262",
+  "Profesor Mateo": "1645336263",
+  "Miss Emily": "1645336264",
+  "Profesora Laura": "1645336265"
+};
+const storeUrlFor = (teacher) =>
+  STORE_VARIANTS[teacher] ? `${STORE_URL}?variant=${STORE_VARIANTS[teacher]}` : STORE_URL;
 const WHATSAPP_NUMBER = "573013364867";
 const WHATSAPP_MESSAGE = [
   "Hola, solicito acceso a Innova School.",
@@ -16,7 +28,7 @@ const teacherButtons = document.querySelectorAll("[data-select]");
 const selectedTeachers = new Set();
 
 storeLinks.forEach((link) => {
-  link.href = STORE_URL;
+  link.href = storeUrlFor(link.dataset.select);
 });
 
 whatsappLinks.forEach((link) => {
